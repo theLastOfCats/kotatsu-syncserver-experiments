@@ -109,6 +109,25 @@ The throughput columns and p99 are for history updates. Speedup is 4-core throug
 
 [All 162 trials, including RSS time series and MySQL CPU](bench/results/platform-scaling.jsonl) · [Methodology](bench/README.md#deployment-and-cpu-scaling)
 
+### Crystal: raising the HTTP worker limit
+
+A separate Crystal 1.22.3 build explicitly resized the default execution context with `Fiber::ExecutionContext.default.resize(Fiber::ExecutionContext.default_workers_count)`, so `CRYSTAL_WORKERS` set the maximum. All 24 trials used that same binary and the same four-client, 200-entry sync profile as above. Each row is the median of three trials. The published port still uses one HTTP scheduler thread.
+
+| Database | App cores | Worker limit | History updates, ops/s ↑ | Update p99, ms ↓ | Favourites exchanges/s ↑ |
+|---|---:|---:|---:|---:|---:|
+| SQLite | 1 | 1 | 115.5 | 40.3 | 60.0 |
+| SQLite | 4 | 1 | 114.4 | 39.9 | 51.3 |
+| SQLite | 4 | 2 | 111.2 | 253.4 | 65.8 |
+| SQLite | 4 | 4 | 112.6 | 245.8 | 66.1 |
+| MySQL 8.4.13 | 1 | 1 | 84.3 | 60.3 | 48.4 |
+| MySQL 8.4.13 | 4 | 1 | 85.1 | 60.9 | 49.2 |
+| MySQL 8.4.13 | 4 | 2 | 86.4 | 60.5 | 48.8 |
+| MySQL 8.4.13 | 4 | 4 | 86.8 | 59.9 | 48.9 |
+
+At fixed four-core affinity, the higher limit did not produce a consistent gain in history throughput. On SQLite, going from a limit of one to four improved favourites throughput by 29% but made history p99 about 6× worse. Per-thread CPU samples showed a second HTTP scheduler in all six SQLite trials with a raised limit, but only one of six MySQL trials. No third or fourth scheduler registered CPU time. This tests raising the worker limit, not four continuously active workers. The trade-off did not justify changing the default for this workload.
+
+[24 timed trials and per-thread CPU](bench/results/crystal-workers-a-b.jsonl) · [HTTP contracts with the limit set to four](bench/results/crystal-workers-verified.jsonl)
+
 ## Same Go backend, different databases
 
 Separate experiment: the same Go binary, four clients and three trials per engine. All three ran with a 128 MiB database cache setting and durable standalone commits. SQLite is in-process and was not part of this experiment.
