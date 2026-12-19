@@ -536,6 +536,7 @@ private fun Connection.putManga(userId: Long, manga: SyncManga, existing: UserMa
     val saved = manga.persisted()
     val core = saved.copy(tags = emptyList())
     val old = existing.cards[saved.id]
+    var changed = old != core
     if (old != core) {
         val sql = if (old == null) {
             "INSERT INTO sync_manga (data, user_id, manga_id) VALUES (?, ?, ?)"
@@ -565,9 +566,11 @@ private fun Connection.putManga(userId: Long, manga: SyncManga, existing: UserMa
                 it.executeUpdate()
             }
             existing.tags.values[tag.id] = tag
+            changed = true
         }
         val links = existing.tags.links.getOrPut(saved.id) { java.util.TreeSet() }
         if (links.add(tag.id)) {
+            changed = true
             prepareStatement("INSERT INTO sync_manga_tags (user_id, manga_id, tag_id) VALUES (?, ?, ?)").use {
                 it.setLong(1, userId)
                 it.setLong(2, saved.id)
@@ -580,6 +583,9 @@ private fun Connection.putManga(userId: Long, manga: SyncManga, existing: UserMa
     // any account republishes the card and its tags to every other copy, so
     // readers observe the latest published tags (favourites-policy).
     // Tags are likewise global entities by id, even across different manga.
+    // Propagate only when this upload actually changed the writer's copy;
+    // identical replays (the measured hot path) pay no extra round trips.
+    if (!changed) return
     for (tag in saved.tags) {
         prepareStatement("UPDATE sync_tags SET data = ? WHERE tag_id = ? AND user_id != ?").use {
             it.setString(1, syncJson.encodeToString(tag))
