@@ -2,9 +2,12 @@
 
 ## One Go binary on MySQL, MariaDB and PostgreSQL
 
-[`go-cross-engine.patch`](go-cross-engine.patch) is the exact experimental source change from the original `d9e7c72239` checkout. It adds a PostgreSQL adapter to the Go port and the three-engine benchmark runner. It is not part of the default Go build. Apply it in a disposable checkout of this repository, starting with the imported source:
+[`go-cross-engine.patch`](go-cross-engine.patch) is the exact experimental source change that produced the published three-engine results. It adds a PostgreSQL adapter to the Go port and the three-engine benchmark runner (`bench/database_matrix.py`, which exists only inside the patch). It is not part of the default Go build.
+
+The patch applies **only to the import commit `b040cde`** — later commits (rate-limit unification, dependency refreshes) changed the patched files, so it does not apply to current HEAD. Reproduce in a disposable clone checked out at that commit:
 
 ```sh
+git checkout b040cde
 git apply experiments/go-cross-engine.patch
 ./bench/build.sh tools go
 podman pull docker.io/library/mysql:9.7.4

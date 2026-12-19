@@ -48,6 +48,24 @@ def text(*cmd, **kwargs):
     return sp.check_output(cmd, text=True, **kwargs).strip()
 
 
+def artifact_sha256(path):
+    """Hash of the shipped artifact: native binary, or the JIT jar/dll set."""
+    jars = sorted((path.parent.parent / 'lib').glob('*.jar')) if path.parent.name == 'bin' else []
+    if jars:
+        digest = hashlib.sha256()
+        for jar in jars:
+            digest.update(jar.name.encode() + b'\0' + hashlib.file_digest(jar.open('rb'), 'sha256').digest())
+        return digest.hexdigest()
+    dlls = sorted(path.parent.glob('*.dll'))
+    if dlls and path.parent.name in ('csharp', 'csharp-aot'):
+        digest = hashlib.sha256()
+        for artifact in [path, *dlls]:
+            digest.update(artifact.name.encode() + b'\0' + hashlib.file_digest(artifact.open('rb'), 'sha256').digest())
+        return digest.hexdigest()
+    with path.open('rb') as executable:
+        return hashlib.file_digest(executable, 'sha256').hexdigest()
+
+
 @contextmanager
 def container(image, args, server_args=()):
     cid = text('podman', 'create', '--pull=never', *args, image, *server_args)
@@ -236,9 +254,13 @@ def run_cell(args, target, dialect, trial, work):
               'cpu_affinity': {'app': args.app_cpus, 'client': args.client_cpus, 'mysql': args.mysql_cpus},
               'host': platform.uname().machine, 'kernel': platform.release()}
     record['rate_limits'] = {key: int(value) for key, value in rates.items()}
+    record['artifact_sha256'] = artifact_sha256(APPS[target])
     if target.endswith('-aot'):
-        with APPS[target].open('rb') as executable:
-            record['executable_sha256'] = hashlib.file_digest(executable, 'sha256').hexdigest()
+        record['executable_sha256'] = record['artifact_sha256']
+    try:
+        record['git_commit'] = text('git', '-C', str(ROOT), 'rev-parse', 'HEAD')
+    except Exception:
+        pass
     with ExitStack() as stack:
         pids = {}
         if dialect == 'mysql':
@@ -277,9 +299,7 @@ def run_cell(args, target, dialect, trial, work):
             return record
         if args.mode == 'verify':
             results = []
-            suites = ['sync', 'history-policy', 'recovery']
-            if target == 'axum':
-                suites.append('favourites-policy')
+            suites = ['sync', 'history-policy', 'favourites-policy', 'recovery']
             for suite in suites:
                 cmd = [BUILD / 'contract', 'verify', '--base-url', base, '--suite', suite]
                 if suite == 'recovery':

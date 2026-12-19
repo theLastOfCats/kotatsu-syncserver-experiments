@@ -123,6 +123,18 @@ The four clients wait for each response before sending the next operation. The g
 
 CPU is the user plus system time of the app and, where applicable, MySQL from client resume through final readback, including warmup and any runtime work in that window. Normalized CPU in the summary divides that total by the number of successful timed operations, so it includes amortized warmup and readback. A favourites exchange is two HTTP requests. RSS peaks use 100 ms samples; approximately 1 s samples are kept separately as a time series. No registration, Argon2, or neighbouring import runs in the measured window.
 
+### Crystal HTTP worker limit
+
+This isolated experiment explicitly resizes Crystal 1.22.3's default execution context using `CRYSTAL_WORKERS`. The limit is a maximum, not a fixed count of active HTTP threads. The published port does **not** resize the context; the measured binary added one line before `HTTP::Server.new` in `apps/crystal/src/server.cr`:
+
+```crystal
+Fiber::ExecutionContext.default.resize(Fiber::ExecutionContext.default_workers_count)
+```
+
+Apply that line in a disposable copy, build it with `./bench/build.sh crystal`, then run `RATE_LIMIT_API_PER_SECOND=1000 taskset -c 6-7 python3 bench/crystal-workers.py --output build/bench/crystal-workers-a-b.jsonl`. The runner uses one binary and the same sync profile as above. The [24 timed trials](results/crystal-workers-a-b.jsonl) include one worker on one core and limits of one, two and four workers on four cores. The [HTTP contracts](results/crystal-workers-verified.jsonl) passed on both databases with the worker limit set to four.
+
+At fixed four-core affinity, raising the worker limit from one to four left history throughput effectively unchanged on both databases. On SQLite, it improved favourites from 51.3 to 66.1 exchanges/s but worsened update p99 from 39.9 to 245.8 ms. A second scheduler used CPU in every SQLite trial at worker limits two and four. No third or fourth scheduler registered CPU time. MySQL registered a second scheduler in only one of the six trials with a raised limit, so those runs do not establish four-worker MySQL throughput.
+
 ## Measurement environment
 
 Linux x86-64, Ryzen 7 7800X3D, 30 GiB RAM, NVMe/Btrfs. The server process ran on CPUs 0–3, MySQL on 4–5, the HTTP load generator on 6–7 (distinct physical cores). MySQL 8.4.13 ran in rootless Podman via a loopback TCP port; SQLite ran in-process. The database cost is **additional** to the application cost for MySQL. The load generator includes client-side encoding/decoding and verification of the favourites GET in exchange latency.

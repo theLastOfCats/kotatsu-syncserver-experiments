@@ -23,8 +23,8 @@ for target do
                 --target-dir "$out/cargo"
             install -m 755 "$out/cargo/release/kotatsu-axum" "$out/axum" ;;
         crystal)
-            (cd "$root/apps/crystal" && mise exec crystal@latest -- shards install --production &&
-                mise exec crystal@latest -- crystal build src/server.cr --release -o "$out/crystal") ;;
+            (cd "$root/apps/crystal" && mise exec crystal@1.22.3 -- shards install --production &&
+                mise exec crystal@1.22.3 -- crystal build src/server.cr --release -o "$out/crystal") ;;
         *) printf 'Unknown target: %s\n' "$target" >&2; exit 2 ;;
     esac
 done
