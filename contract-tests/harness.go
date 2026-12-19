@@ -218,7 +218,31 @@ func parseSnapshot(data []byte) (snapshot, error) {
 	return result, nil
 }
 
-func verify(dir string, stories []snapshot) error {
+func verify(dir string, stories []snapshot, expected []string) error {
+	// The expected fixture set and the story set must match exactly:
+	// deleting a scenario call must fail the gate, not silently shrink it.
+	// Golden fixtures are shared between the sync and recovery suites, so
+	// each suite pins its own subset.
+	if expected != nil {
+		ran := make(map[string]bool, len(stories))
+		for _, story := range stories {
+			ran[story.Story] = true
+		}
+		for _, name := range expected {
+			if !ran[name] {
+				return fmt.Errorf("fixture %s.json is not exercised by any story", name)
+			}
+		}
+		for _, story := range stories {
+			found := false
+			for _, name := range expected {
+				found = found || story.Story == name
+			}
+			if !found {
+				return fmt.Errorf("story %s has no fixture in the expected set", story.Story)
+			}
+		}
+	}
 	for _, actual := range stories {
 		data, err := os.ReadFile(filepath.Join(dir, actual.Story+".json"))
 		if err != nil {
@@ -367,12 +391,33 @@ func execute(args []string) (err error) {
 		recoveryObservations(r)
 	}
 	r.require(len(r.stories) > 0, "no stories were run")
+	// Assertion-only suites have no fixtures to compare against, so pin their
+	// story sets explicitly: dropping a scenario must fail loudly.
+	expectedStories := map[string][]string{
+		"history-policy":    {"history_policy_active_then_delete", "history_policy_delete_then_active"},
+		"favourites-policy": {"favourites_policy_tombstone_replay", "favourites_policy_partial_existing_updates", "favourites_policy_shared_tag"},
+	}
+	if expected, ok := expectedStories[*suite]; ok {
+		r.require(len(r.stories) == len(expected), "suite %s ran %d stories, want %d", *suite, len(r.stories), len(expected))
+		for _, name := range expected {
+			found := false
+			for _, story := range r.stories {
+				found = found || story.Story == name
+			}
+			r.require(found, "suite %s missing story %s", *suite, name)
+		}
+	}
 	// Normative assertions are independent of reference-server snapshots.
 	if *suite != "history-policy" && *suite != "favourites-policy" {
+		fixtures := map[string][]string{
+			"sync":         {"account_isolation", "favourites_offline_over_four_days", "favourites_two_phones", "favourites_upload_replay", "history_disjoint_snapshots", "history_offline_over_four_days", "history_two_phones", "history_upload_replay", "library_disjoint_snapshots", "wire_double_slash_and_large_cover"},
+			"recovery":     {"password_recovery"},
+			"observations": {"observation_favourites_partial_write", "observation_history_equal_timestamp_revives", "observation_invalid_sync_json", "observation_password_reset_expired_token", "observation_password_reset_preserves_existing_session"},
+		}
 		if mode == "record" {
 			err = record(dir, r.stories)
 		} else {
-			err = verify(dir, r.stories)
+			err = verify(dir, r.stories, fixtures[*suite])
 		}
 	}
 	if err != nil {
