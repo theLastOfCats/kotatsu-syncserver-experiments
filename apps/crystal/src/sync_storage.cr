@@ -198,7 +198,10 @@ module CrystalSync
     clocks[row.manga_id] = {row.updated_at, row.deleted_at}
   end
 
+  # Two tombstones must not move a deletion backwards, or a stale re-add can
+  # beat the weakened tombstone (same rule as Axum wins_favourite).
   private def self.accept_library(old_created : Int64, old_deleted : Int64, created : Int64, deleted : Int64) : Bool
+    return deleted >= old_deleted if old_deleted != 0 && deleted != 0
     return true if (old_deleted == 0) == (deleted == 0)
     old_event = Math.max(old_created, old_deleted)
     event = Math.max(created, deleted)

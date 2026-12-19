@@ -53,6 +53,9 @@ class Config private constructor(
             require(mailProvider == "console" || mailProvider == "smtp") { "MAIL_PROVIDER must be console or smtp" }
             val secret = env["JWT_SECRET"]?.takeIf { it.isNotBlank() }
                 ?: throw IllegalArgumentException("JWT_SECRET must be set")
+            require(secret.toByteArray(Charsets.UTF_8).size >= 32) {
+                "JWT_SECRET must be at least 32 bytes"
+            }
             fun positiveInt(name: String, default: Int): Int =
                 (env[name] ?: default.toString()).toIntOrNull()?.takeIf { it > 0 }
                     ?: throw IllegalArgumentException("$name must be a positive integer")

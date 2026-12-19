@@ -442,8 +442,13 @@ func (a *app) saveHistory(tx *sql.Tx, user int64, input []History) error {
 }
 
 // Only a deletion/re-add conflict needs timestamp arbitration; when both copies
-// agree on deletion state, normal favourite edits take the submitted values.
+// are live, normal favourite edits take the submitted values. Two tombstones
+// must not move a deletion backwards, or a stale re-add can beat the weakened
+// tombstone (same rule as Axum wins_favourite).
 func acceptLibraryRow(oldCreated, oldDeleted, newCreated, newDeleted int64) bool {
+	if oldDeleted != 0 && newDeleted != 0 {
+		return newDeleted >= oldDeleted
+	}
 	if (oldDeleted == 0) == (newDeleted == 0) {
 		return true
 	}

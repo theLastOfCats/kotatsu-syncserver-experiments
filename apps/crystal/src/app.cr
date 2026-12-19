@@ -4,6 +4,24 @@ require "uri"
 require "http/server"
 require "./mysql_auth"
 
+# Reads at most `limit` bytes; an unbounded body raises ArgumentError (400)
+# instead of being buffered whole into memory.
+module BodyLimit
+  def self.read(body : IO, limit : Int32) : String
+    buffer = IO::Memory.new
+    chunk = Bytes.new(8192)
+    total = 0
+    loop do
+      n = body.read(chunk)
+      break if n == 0
+      total += n
+      raise ArgumentError.new("Request body too large") if total > limit
+      buffer.write(chunk[0, n])
+    end
+    buffer.to_s
+  end
+end
+
 class AppContext
   getter db : DB::Database
   getter dialect : String

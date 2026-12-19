@@ -28,7 +28,11 @@ module CrystalSync
         context.response.status_code = 401
         return true
       end
-      input = method == "POST" ? HistoryInput.from_json(request.body || raise InvalidPackage.new("Missing body")) : nil
+      input = nil
+      if method == "POST"
+        body = request.body || raise InvalidPackage.new("Missing body")
+        input = HistoryInput.from_json(BodyLimit.read(body, 64 * 1024 * 1024))
+      end
       rows, at = history(app.db, app.dialect, user_id, input)
       if input && rows == input.history
         context.response.status_code = 204
@@ -41,7 +45,11 @@ module CrystalSync
         context.response.status_code = 401
         return true
       end
-      input = method == "POST" ? FavouritesInput.from_json(request.body || raise InvalidPackage.new("Missing body")) : nil
+      input = nil
+      if method == "POST"
+        body = request.body || raise InvalidPackage.new("Missing body")
+        input = FavouritesInput.from_json(BodyLimit.read(body, 64 * 1024 * 1024))
+      end
       categories, rows, at = favourites(app.db, app.dialect, user_id, input)
       if input && categories == input.categories && rows == input.favourites
         context.response.status_code = 204

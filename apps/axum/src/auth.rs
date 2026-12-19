@@ -4,7 +4,7 @@ use argon2::{
     Algorithm as Argon2Algorithm, Argon2, Params, Version,
 };
 use axum::{
-    extract::State,
+    extract::{rejection::JsonRejection, State},
     http::{header::{AUTHORIZATION, RETRY_AFTER}, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -218,13 +218,17 @@ fn password_valid(password: &str) -> bool {
 
 async fn login(
     State(state): State<AppState>,
-    Json(request): Json<LoginRequest>,
+    request: Result<Json<LoginRequest>, JsonRejection>,
 ) -> ApiResult {
+    let Json(request) = match request {
+        Ok(json) => json,
+        Err(_) => return Ok((StatusCode::BAD_REQUEST, "Invalid JSON").into_response()),
+    };
     if !password_valid(&request.password) {
         return Ok((StatusCode::BAD_REQUEST, "400: java.lang.IllegalArgumentException: Password should be from 2 to 24 characters long").into_response());
     }
     let email_length = request.email.encode_utf16().count();
-    if !(5..=320).contains(&email_length) || !request.email.contains('@') {
+    if !(5..=320).contains(&email_length) || !request.email.contains('@') || request.email.bytes().any(|b| b == b'\r' || b == b'\n') {
         return Ok((
             StatusCode::BAD_REQUEST,
             "400: java.lang.IllegalArgumentException: Invalid email address",
@@ -343,8 +347,12 @@ async fn me(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
 
 async fn forgot_password(
     State(state): State<AppState>,
-    Json(request): Json<ForgotRequest>,
+    request: Result<Json<ForgotRequest>, JsonRejection>,
 ) -> ApiResult {
+    let Json(request) = match request {
+        Ok(json) => json,
+        Err(_) => return Ok((StatusCode::BAD_REQUEST, "Invalid JSON").into_response()),
+    };
     let mut bytes = [0_u8; 32];
     SysRng
         .try_fill_bytes(&mut bytes)
@@ -378,8 +386,12 @@ async fn forgot_password(
 
 async fn reset_password(
     State(state): State<AppState>,
-    Json(request): Json<ResetRequest>,
+    request: Result<Json<ResetRequest>, JsonRejection>,
 ) -> ApiResult {
+    let Json(request) = match request {
+        Ok(json) => json,
+        Err(_) => return Ok((StatusCode::BAD_REQUEST, "Invalid JSON").into_response()),
+    };
     let digest = hex::encode(Sha256::digest(request.reset_token.as_bytes()));
     let row = sqlx::query("SELECT id FROM users WHERE reset_hash = ? AND reset_expires_at >= ?")
         .bind(&digest)

@@ -68,6 +68,8 @@ public static class Auth
         if (string.IsNullOrWhiteSpace(secret))
             throw new InvalidOperationException("JWT_SECRET must be configured");
         jwtSecret = Encoding.UTF8.GetBytes(secret);
+        if (jwtSecret.Length < 32)
+            throw new InvalidOperationException("JWT_SECRET must be at least 32 bytes");
         issuer = Environment.GetEnvironmentVariable("JWT_ISSUER") ?? issuer;
         audience = Environment.GetEnvironmentVariable("JWT_AUDIENCE") ?? audience;
 

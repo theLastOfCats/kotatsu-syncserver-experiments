@@ -411,11 +411,13 @@ pub async fn history(
     request: Option<&HistoryPackage>,
 ) -> Result<HistoryPackage, Error> {
     if let Some(request) = request {
-        if request
-            .history
-            .iter()
-            .any(|row| row.manga_id != row.manga.id || i16::try_from(row.data.page).is_err())
-        {
+        if request.history.iter().any(|row| {
+            row.manga_id != row.manga.id
+                || i16::try_from(row.data.page).is_err()
+                || !row.data.scroll.is_finite()
+                || !row.data.percent.is_finite()
+                || !row.manga.rating.is_finite()
+        }) {
             return Err(Error::Invalid);
         }
     }
@@ -487,7 +489,7 @@ pub async fn favourites(
         if request
             .favourites
             .iter()
-            .any(|row| row.manga_id != row.manga.id)
+            .any(|row| row.manga_id != row.manga.id || !row.manga.rating.is_finite())
             || request
                 .categories
                 .iter()

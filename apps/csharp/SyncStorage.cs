@@ -239,17 +239,31 @@ internal static class SyncStorage
 
         // A favourite must point at this user's existing or incoming category.
         // Check the whole packet before making any catalog or library writes.
-        var categoryIds = new HashSet<int>(package.Categories.Select(x => x.Id));
-        using (var command = Command(connection, transaction, "SELECT category_id FROM sync_categories WHERE user_id=@user"))
+        // Stored clocks also arbitrate: a stale phone must not resurrect a
+        // deleted row or move a tombstone backwards (Axum wins_favourite).
+        var storedCategories = new Dictionary<int, (long Created, long Deleted)>();
+        using (var command = Command(connection, transaction, "SELECT category_id,created_at,deleted_at FROM sync_categories WHERE user_id=@user"))
         {
             Parameter(command, "@user", userId);
             using var reader = command.ExecuteReader();
-            while (reader.Read()) categoryIds.Add(reader.GetInt32(0));
+            while (reader.Read()) storedCategories.Add(reader.GetInt32(0), (reader.GetInt64(1), reader.GetInt64(2)));
         }
+        var categoryIds = new HashSet<int>(package.Categories.Select(x => x.Id));
+        categoryIds.UnionWith(storedCategories.Keys);
         if (package.Favourites.Any(x => !categoryIds.Contains(x.CategoryId))) throw new InvalidSyncPackageException();
 
+        var storedFavourites = new Dictionary<(long MangaId, int CategoryId), (long Created, long Deleted)>();
+        using (var command = Command(connection, transaction, "SELECT manga_id,category_id,created_at,deleted_at FROM sync_favourites WHERE user_id=@user"))
+        {
+            Parameter(command, "@user", userId);
+            using var reader = command.ExecuteReader();
+            while (reader.Read()) storedFavourites.Add((reader.GetInt64(0), reader.GetInt32(1)), (reader.GetInt64(2), reader.GetInt64(3)));
+        }
+
         SaveManga(connection, transaction, package.Favourites.Select(x => x.Manga));
-        var categories = package.Categories.OrderBy(x => x.Id).ToArray();
+        var categories = package.Categories
+            .Where(x => !storedCategories.TryGetValue(x.Id, out var old) || FavouriteWins(x.CreatedAt, x.DeletedAt, old.Created, old.Deleted))
+            .OrderBy(x => x.Id).ToArray();
         Upsert(connection, transaction, "sync_categories",
             ["user_id", "category_id", "created_at", "sort_key", "track", "title", "sort_order", "deleted_at", "show_in_lib"],
             ["user_id", "category_id"], categories, (c, n, x) =>
@@ -258,7 +272,9 @@ internal static class SyncStorage
                 Cell(c,n,4,x.Track ? 1 : 0); Cell(c,n,5,Clip(x.Title,120)); Cell(c,n,6,x.Order);
                 Cell(c,n,7,x.DeletedAt); Cell(c,n,8,x.ShowInLib ? 1 : 0);
             });
-        var favourites = package.Favourites.OrderBy(x => x.MangaId).ThenBy(x => x.CategoryId).ToArray();
+        var favourites = package.Favourites
+            .Where(x => !storedFavourites.TryGetValue((x.MangaId, x.CategoryId), out var old) || FavouriteWins(x.CreatedAt, x.DeletedAt, old.Created, old.Deleted))
+            .OrderBy(x => x.MangaId).ThenBy(x => x.CategoryId).ToArray();
         Upsert(connection, transaction, "sync_favourites",
             ["user_id", "manga_id", "category_id", "sort_key", "pinned", "created_at", "deleted_at"],
             ["user_id", "manga_id", "category_id"], favourites, (c, n, x) =>
@@ -270,6 +286,16 @@ internal static class SyncStorage
         SetTimestamp(connection, transaction, userId, history: false);
         transaction.Commit();
         return result;
+    }
+
+    // Two live copies have no modification clock. Two tombstones must not move
+    // a deletion backwards, or a stale re-add can beat the weakened tombstone.
+    private static bool FavouriteWins(long newCreated, long newDeleted, long oldCreated, long oldDeleted)
+    {
+        if (newDeleted != 0 && oldDeleted != 0) return newDeleted >= oldDeleted;
+        if (newDeleted == 0 && oldDeleted == 0) return true;
+        long newTime = Math.Max(newCreated, newDeleted), oldTime = Math.Max(oldCreated, oldDeleted);
+        return newTime > oldTime || (newTime == oldTime && (newDeleted != 0 || oldDeleted == 0));
     }
 
     private static void SetTimestamp(DbConnection connection, DbTransaction transaction, long userId, bool history)

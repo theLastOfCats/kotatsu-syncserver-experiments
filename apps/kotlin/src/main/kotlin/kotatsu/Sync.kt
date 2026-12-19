@@ -1,8 +1,10 @@
 package kotatsu
 
 import io.ktor.http.HttpStatusCode
-import io.ktor.server.request.receiveText
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.request.receiveChannel
 import io.ktor.server.response.respond
+import io.ktor.utils.io.readAvailable
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
@@ -24,6 +26,23 @@ private val syncJson = Json {
     ignoreUnknownKeys = true
     explicitNulls = true
     encodeDefaults = true
+}
+
+// Buffers at most maxBytes of body; a larger one is a client error instead of
+// buffering an unbounded request whole into memory (parity with Go/Axum).
+internal suspend fun ApplicationCall.receiveLimitedText(maxBytes: Int): String {
+    val channel = receiveChannel()
+    val out = java.io.ByteArrayOutputStream()
+    val chunk = ByteArray(8192)
+    var total = 0
+    while (true) {
+        val n = channel.readAvailable(chunk)
+        if (n <= 0) break
+        total += n
+        require(total <= maxBytes) { "Request body too large" }
+        out.write(chunk, 0, n)
+    }
+    return out.toString(Charsets.UTF_8)
 }
 
 @Serializable
@@ -557,6 +576,62 @@ private fun Connection.putManga(userId: Long, manga: SyncManga, existing: UserMa
             }
         }
     }
+    // The other ports keep one global catalog row per manga: an upload from
+    // any account republishes the card and its tags to every other copy, so
+    // readers observe the latest published tags (favourites-policy).
+    // Tags are likewise global entities by id, even across different manga.
+    for (tag in saved.tags) {
+        prepareStatement("UPDATE sync_tags SET data = ? WHERE tag_id = ? AND user_id != ?").use {
+            it.setString(1, syncJson.encodeToString(tag))
+            it.setLong(2, tag.id)
+            it.setLong(3, userId)
+            it.executeUpdate()
+        }
+    }
+    val others = mutableListOf<Long>()
+    prepareStatement("SELECT user_id FROM sync_manga WHERE manga_id = ? AND user_id != ?").use { statement ->
+        statement.setLong(1, saved.id)
+        statement.setLong(2, userId)
+        statement.executeQuery().use { rows ->
+            while (rows.next()) others.add(rows.getLong(1))
+        }
+    }
+    for (other in others) {
+        prepareStatement("UPDATE sync_manga SET data = ? WHERE user_id = ? AND manga_id = ?").use {
+            it.setString(1, syncJson.encodeToString(core))
+            it.setLong(2, other)
+            it.setLong(3, saved.id)
+            it.executeUpdate()
+        }
+        prepareStatement("DELETE FROM sync_manga_tags WHERE user_id = ? AND manga_id = ?").use {
+            it.setLong(1, other)
+            it.setLong(2, saved.id)
+            it.executeUpdate()
+        }
+        for (tag in saved.tags) {
+            var updated = 0
+            prepareStatement("UPDATE sync_tags SET data = ? WHERE user_id = ? AND tag_id = ?").use {
+                it.setString(1, syncJson.encodeToString(tag))
+                it.setLong(2, other)
+                it.setLong(3, tag.id)
+                updated = it.executeUpdate()
+            }
+            if (updated == 0) {
+                prepareStatement("INSERT INTO sync_tags (data, user_id, tag_id) VALUES (?, ?, ?)").use {
+                    it.setString(1, syncJson.encodeToString(tag))
+                    it.setLong(2, other)
+                    it.setLong(3, tag.id)
+                    it.executeUpdate()
+                }
+            }
+            prepareStatement("INSERT INTO sync_manga_tags (user_id, manga_id, tag_id) VALUES (?, ?, ?)").use {
+                it.setLong(1, other)
+                it.setLong(2, saved.id)
+                it.setLong(3, tag.id)
+                it.executeUpdate()
+            }
+        }
+    }
 }
 
 private fun Connection.putCategory(userId: Long, category: SyncCategory, exists: Boolean) {
@@ -742,7 +817,7 @@ fun Route.syncRoutes(db: Database, config: Config) {
     post("/resource/favourites") {
         val userId = call.authenticatedUserId(db, config) ?: return@post
         val packet = try {
-            parseFavouritesPacket(call.receiveText())
+            parseFavouritesPacket(call.receiveLimitedText(64 * 1024 * 1024))
         } catch (_: IllegalArgumentException) {
             call.respond(HttpStatusCode.BadRequest)
             return@post
@@ -767,7 +842,7 @@ fun Route.syncRoutes(db: Database, config: Config) {
     post("/resource/history") {
         val userId = call.authenticatedUserId(db, config) ?: return@post
         val packet = try {
-            parseHistoryPacket(call.receiveText())
+            parseHistoryPacket(call.receiveLimitedText(64 * 1024 * 1024))
         } catch (_: IllegalArgumentException) {
             call.respond(HttpStatusCode.BadRequest)
             return@post

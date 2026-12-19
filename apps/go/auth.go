@@ -317,9 +317,10 @@ func (a *app) forgot(w http.ResponseWriter, r *http.Request) {
 	if n == 1 {
 		link := strings.TrimRight(a.baseURL, "/") + "/deeplink/reset-password?token=" + url.QueryEscape(token)
 		if err := a.sendReset(in.Email, link); err != nil {
+			// Delivery failure clears the token so a retry can request a new
+			// one, but the response stays the same opaque 200 as every port.
+			log.Printf("password reset delivery failed: %v", err)
 			_, _ = a.db.ExecContext(r.Context(), `UPDATE users SET reset_hash=NULL,reset_expires=NULL WHERE reset_hash=?`, hash)
-			authDBError(w)
-			return
 		}
 	}
 	authText(w, 200, "A password reset email was sent")

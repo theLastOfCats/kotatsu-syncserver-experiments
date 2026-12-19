@@ -11,7 +11,7 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.plugins.ratelimit.RateLimitName
 import io.ktor.server.plugins.ratelimit.rateLimit
 import io.ktor.server.request.header
-import io.ktor.server.request.receive
+import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
@@ -32,6 +32,9 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.json.Json
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -49,6 +52,20 @@ private const val RESET_LIFETIME_SECONDS = 15 * 60L
 private const val RESET_INVALID = "Invalid or expired token"
 private const val PASSWORD_INVALID = "Password should be from 2 to 24 characters long"
 private const val FORGOT_RESPONSE = "A password reset email was sent"
+
+internal val authJson = Json {
+    ignoreUnknownKeys = true
+    explicitNulls = true
+    encodeDefaults = true
+}
+
+// Decode errors surface as BadRequestException, exactly as ContentNegotiation
+// reported them before the body-size limit was added.
+private suspend inline fun <reified T> ApplicationCall.receiveAuthJson(): T = try {
+    authJson.decodeFromString<T>(receiveLimitedText(8192))
+} catch (e: SerializationException) {
+    throw BadRequestException("Bad Request", e)
+}
 
 @Serializable
 private data class AuthRequest(val email: String, val password: String)
@@ -407,10 +424,10 @@ fun Route.authRoutes(db: Database, config: Config) {
 
     rateLimit(RateLimitName("auth")) {
         post("/auth") {
-            val request = call.receive<AuthRequest>()
+            val request = call.receiveAuthJson<AuthRequest>()
             val validationError = when {
                 request.password.length !in 2..24 -> PASSWORD_INVALID
-                request.email.length !in 5..320 || '@' !in request.email -> "Invalid email address"
+                request.email.length !in 5..320 || '@' !in request.email || request.email.any { it == '\r' || it == '\n' } -> "Invalid email address"
                 else -> null
             }
             if (validationError != null) {
@@ -428,7 +445,7 @@ fun Route.authRoutes(db: Database, config: Config) {
 
     rateLimit(RateLimitName("forgotPassword")) {
         post("/forgot-password") {
-            val request = call.receive<ForgotPasswordRequest>()
+            val request = call.receiveAuthJson<ForgotPasswordRequest>()
             sendRecovery(db, config, mailer, request.email)
             call.respondText(FORGOT_RESPONSE)
         }
@@ -436,7 +453,7 @@ fun Route.authRoutes(db: Database, config: Config) {
 
     rateLimit(RateLimitName("resetPassword")) {
         post("/reset-password") {
-            val request = call.receive<ResetPasswordRequest>()
+            val request = call.receiveAuthJson<ResetPasswordRequest>()
             val hash = tokenHash(request.resetToken)
             val userId = findResetUser(db, hash)
             if (userId == null) {

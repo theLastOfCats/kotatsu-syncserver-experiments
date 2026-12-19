@@ -51,8 +51,8 @@ impl Config {
             .parse()
             .map_err(|_| invalid("invalid PORT"))?;
         let jwt_secret = env::var("JWT_SECRET").map_err(|_| invalid("JWT_SECRET is required"))?;
-        if jwt_secret.is_empty() {
-            return Err(invalid("JWT_SECRET must not be empty"));
+        if jwt_secret.len() < 32 {
+            return Err(invalid("JWT_SECRET must be at least 32 bytes"));
         }
         let base_url = env::var("BASE_URL").unwrap_or_else(|_| format!("http://127.0.0.1:{port}"));
         let allow_new_register = match env::var("ALLOW_NEW_REGISTER").as_deref() {

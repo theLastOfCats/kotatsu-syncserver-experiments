@@ -46,7 +46,7 @@ module Auth
 
   private def json_body(context : HTTP::Server::Context) : JSON::Any
     body = context.request.body || raise ArgumentError.new("Missing body")
-    json = JSON.parse(body)
+    json = JSON.parse(BodyLimit.read(body, 8192))
     raise ArgumentError.new("Expected object") unless json.as_h?
     json
   end
@@ -215,8 +215,10 @@ module Auth
       begin
         send_mail(email, link)
       rescue ex
+        # Delivery failure clears the token so a retry can request a new one,
+        # but the response stays the same opaque 200 as every other port.
+        STDERR.puts "Password reset email delivery failed: #{ex.message}"
         app.db.exec "UPDATE app_users SET reset_hash = NULL, reset_expires = NULL WHERE reset_hash = ?", digest
-        raise ex
       end
     end
     text(context, 200, "A password reset email was sent")

@@ -40,11 +40,7 @@ fun main() {
 @OptIn(ExperimentalSerializationApi::class)
 fun Application.applicationModule(database: Database, config: Config) {
     install(ContentNegotiation) {
-        json(Json {
-            ignoreUnknownKeys = true
-            explicitNulls = true
-            encodeDefaults = true
-        })
+        json(authJson)
     }
     install(Compression) {
         gzip()
