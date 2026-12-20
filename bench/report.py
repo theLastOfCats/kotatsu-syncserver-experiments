@@ -18,6 +18,7 @@ DISPLAY = {
     'kotlin-cio-aot': 'Kotlin · Ktor CIO Native Image',
     'axum': 'Rust · Axum',
     'crystal': 'Crystal · `HTTP::Server`',
+    'elixir': 'Elixir · Plug/Bandit',
 }
 ORDER = [app for app in DISPLAY if app in APPS]
 
@@ -134,6 +135,46 @@ def report_scaling(paths, apps):
             print('| ' + ' | '.join(cells) + ' |')
 
 
+def report_current(paths, apps):
+    """README comparison tables from post-restart memory-profile rows."""
+    groups = defaultdict(list)
+    trials = set()
+    for path in paths:
+        with open(path) as inp:
+            for line in inp:
+                row = json.loads(line)
+                if row.get('mode') != 'memory':
+                    raise ValueError(f'{path}: expected memory-mode results')
+                stamp = (row['app'], row['database'], row['trial'])
+                if stamp in trials:
+                    raise ValueError(f'duplicate trial {stamp}')
+                trials.add(stamp)
+                groups[row['app'], row['database']].append(row)
+    for database, extra in (('sqlite', False), ('mysql', True)):
+        print(f'### {database}')
+        print('| Stack and build | History update, ops/s ↑ | Update p95, ms ↓ | History replay, ops/s ↑ | Favourites exchanges/s ↑ | App idle RSS, MiB ↓ | App peak RSS, MiB ↓ |' + (' DB peak RSS, MiB ↓ |' if extra else ''))
+        print('|---|---:|---:|---:|---:|---:|---:|---:|---:|' + ('---:|' if extra else ''))
+        for app in ORDER:
+            if app not in apps:
+                continue
+            rows = groups.get((app, database), [])
+            if not rows:
+                continue
+            changed = [r['load']['operations']['history_changed'] for r in rows]
+            replay = [r['load']['operations']['history_replay'] for r in rows]
+            favourites = [r['load']['operations']['favourites_exchange'] for r in rows]
+            cells = [DISPLAY[app],
+                     f"{median(o['throughput_ops_per_sec'] for o in changed):.1f}",
+                     f"{median(o['p95_ms'] for o in changed):.1f}",
+                     f"{median(o['throughput_ops_per_sec'] for o in replay):.1f}",
+                     f"{median(o['throughput_ops_per_sec'] for o in favourites):.1f}",
+                     f"{median(r['rss_kib']['idle']['app'] for r in rows) / 1024:.1f}",
+                     f"{median(r['rss_kib']['sync_sampled_peak']['app'] for r in rows) / 1024:.1f}"]
+            if extra:
+                cells.append(f"{median(r['rss_kib']['sync_sampled_peak']['mysql'] for r in rows) / 1024:.1f}")
+            print('| ' + ' | '.join(cells) + ' |')
+
+
 def human_bytes(size):
     if size >= 1024 * 1024:
         return f'{size / 1024 / 1024:.1f} MiB'
@@ -181,12 +222,18 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('files', nargs='+')
     parser.add_argument('--apps', nargs='+', choices=[*APPS, 'reference'], default=DEFAULT_APPS)
+    parser.add_argument('--current', action='store_true', help='render memory-profile rows as the README comparison tables')
     parser.add_argument('--scaling', action='store_true', help='render scaling rows (with app_cores) as the README scaling tables')
     parser.add_argument('--startup', action='store_true', help='render startup files (1-core then 4-core) as the README startup table')
     args = parser.parse_args()
-    if args.startup:
+    # The README tables this script renders list every build, including the
+    # AOT variants; the base five are only the default for plain load/memory.
+    apps = tuple(APPS) if args.apps == DEFAULT_APPS and (args.current or args.scaling) else args.apps
+    if args.current:
+        report_current(args.files, apps)
+    elif args.startup:
         report_startup(args.files)
     elif args.scaling:
-        report_scaling(args.files, args.apps)
+        report_scaling(args.files, apps)
     else:
         report(args.files, args.apps)

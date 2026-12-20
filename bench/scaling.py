@@ -59,6 +59,7 @@ def main():
     app_masks = list(zip(args.app_cpus, (1, 2, 4)))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     matrix.BUILD.mkdir(parents=True, exist_ok=True)
+    matrix.acquire_bench_lock()
     with args.output.open('x') as output:
         for trial in range(1, args.trials + 1):
             cells = [(app, db, mask, cores) for app in args.apps for db in args.databases
@@ -69,6 +70,8 @@ def main():
                 print(f'memory {target}/{dialect} app CPUs {mask} trial {trial}', file=sys.stderr, flush=True)
                 with tempfile.TemporaryDirectory(dir=matrix.BUILD, prefix='fixture-') as tmp:
                     work = Path(tmp)
+                    canary_before = {'fsync_p50_ms': matrix.fsync_canary_p50(),
+                                     'foreign_bench_processes': matrix.foreign_bench_count()}
                     try:
                         record = matrix.run_cell(args, target, dialect, trial, work)
                     except Exception:
@@ -79,6 +82,9 @@ def main():
                                 log.write((work / 'server.log').read_bytes())
                                 print('Private diagnostic log:', log.name, file=sys.stderr)
                         raise
+                    record['canary'] = {'before': canary_before,
+                                        'after': {'fsync_p50_ms': matrix.fsync_canary_p50(),
+                                                  'foreign_bench_processes': matrix.foreign_bench_count()}}
                     record['app_cores'] = cores
                     print(json.dumps(record, separators=(',', ':')), file=output, flush=True)
 

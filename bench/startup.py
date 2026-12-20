@@ -32,10 +32,10 @@ import time
 from urllib.error import URLError
 from urllib.request import ProxyHandler, build_opener
 
-from matrix import APPS, BUILD, RATE_DEFAULTS, ROOT, fresh_port, pinned, rss_kib
+from matrix import APPS, BUILD, RATE_DEFAULTS, ROOT, acquire_bench_lock, cpu_count, fresh_port, pinned, rss_kib
 
 NAMES = ('go', 'csharp', 'csharp-aot', 'kotlin', 'kotlin-aot',
-         'kotlin-cio', 'kotlin-cio-aot', 'axum', 'crystal')
+         'kotlin-cio', 'kotlin-cio-aot', 'axum', 'crystal', 'elixir')
 HTTP = build_opener(ProxyHandler({}))
 
 
@@ -78,7 +78,7 @@ def app_inventory(app):
     executable = APPS[app]
     if app in ('csharp', 'csharp-aot', 'kotlin-aot', 'kotlin-cio-aot'):
         root = executable.parent
-    elif app in ('kotlin', 'kotlin-cio'):
+    elif app in ('kotlin', 'kotlin-cio', 'elixir'):
         root = executable.parent.parent
     else:
         root = executable
@@ -135,9 +135,14 @@ def measure(app, work, port, app_cpus, timeout, runtime_cache):
                DATABASE_PATH=str(work / 'kotatsu.sqlite'))
     for key in RATE_DEFAULTS:
         env.pop(key, None)
+    if app == 'elixir':
+        env['RELEASE_DISTRIBUTION'] = 'none'
+        if app_cpus:
+            env['ELIXIR_ERL_OPTIONS'] = f'+S {cpu_count(app_cpus)}:{cpu_count(app_cpus)}'
     with (work / 'server.log').open('ab') as log:
         start = time.monotonic_ns()
-        proc = subprocess.Popen(pinned(app_cpus, [str(APPS[app])]), cwd=work, env=env,
+        cmd = [str(APPS[app])] + (['start'] if app == 'elixir' else [])
+        proc = subprocess.Popen(pinned(app_cpus, cmd), cwd=work, env=env,
                                 stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         try:
             deadline = start + int(timeout * 1_000_000_000)
@@ -192,6 +197,7 @@ def main():
     if args.client_cpus:
         os.sched_setaffinity(0, cpu_set(args.client_cpus))
     BUILD.mkdir(parents=True, exist_ok=True)
+    acquire_bench_lock()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     runtime_cache = {}
     with args.output.open('x') as output:

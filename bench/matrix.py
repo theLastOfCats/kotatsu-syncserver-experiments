@@ -2,6 +2,7 @@
 """Run one matrix cell at a time on disposable storage, never against a supplied URL/DB."""
 import argparse
 from contextlib import contextmanager, ExitStack
+import fcntl
 import hashlib
 import json
 import os
@@ -12,6 +13,7 @@ import secrets
 import select
 import signal
 import socket
+import statistics
 import subprocess as sp
 import sys
 import tempfile
@@ -24,7 +26,8 @@ from endpoints import check as check_endpoints
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / 'build/bench'
 APPS = {'axum': BUILD / 'axum', 'crystal': BUILD / 'crystal', 'go': BUILD / 'go', 'csharp': BUILD / 'csharp/Kotatsu',
-        'kotlin': ROOT / 'apps/kotlin/build/install/kotatsu-kotlin/bin/kotatsu-kotlin'}
+        'kotlin': ROOT / 'apps/kotlin/build/install/kotatsu-kotlin/bin/kotatsu-kotlin',
+        'elixir': BUILD / 'elixir/bin/kotatsu'}
 DEFAULT_APPS = tuple(APPS)
 APPS.update({
     'csharp-aot': BUILD / 'csharp-aot/Kotatsu',
@@ -43,14 +46,69 @@ MYSQL = os.getenv('MYSQL_IMAGE', 'docker.io/library/mysql:8.4')
 MAIL = os.getenv('MAILPIT_IMAGE', 'docker.io/axllent/mailpit:latest')
 HTTP = build_opener(ProxyHandler({}))
 
+BENCH_LOCK_PATH = Path('/tmp/kotatsu-bench.lock')
+_bench_lock_fd = None
+
+
+def acquire_bench_lock():
+    """Serialize every bench launch from this checkout on one host.
+
+    Two scaling runs pin the same CPU masks; without this they silently
+    measure each other instead of the servers.
+    """
+    global _bench_lock_fd
+    if _bench_lock_fd is not None:
+        return
+    fd = os.open(BENCH_LOCK_PATH, os.O_RDWR | os.O_CREAT, 0o644)
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            print(f'another bench holds {BENCH_LOCK_PATH}; waiting', file=sys.stderr, flush=True)
+            time.sleep(5)
+    _bench_lock_fd = fd
+
+
+def foreign_bench_count():
+    count = 0
+    for pid in os.listdir('/proc'):
+        if not pid.isdigit() or int(pid) == os.getpid():
+            continue
+        try:
+            cmd = Path(f'/proc/{pid}/cmdline').read_bytes().replace(b'\0', b' ').decode(errors='replace').strip()
+        except Exception:
+            continue
+        if cmd.startswith(('python3 bench/scaling.py', 'python3 bench/matrix.py', 'python3 bench/startup.py')):
+            count += 1
+    return count
+
+
+def fsync_canary_p50(samples=20):
+    BUILD.mkdir(parents=True, exist_ok=True)
+    probe = BUILD / f'.fsync-canary-{os.getpid()}.bin'
+    latencies = []
+    try:
+        with probe.open('wb') as f:
+            for _ in range(samples):
+                f.write(b'x' * 4096)
+                f.flush()
+                start = time.monotonic()
+                os.fsync(f.fileno())
+                latencies.append((time.monotonic() - start) * 1000)
+    finally:
+        probe.unlink(missing_ok=True)
+    return round(statistics.median(latencies), 2)
+
 
 def text(*cmd, **kwargs):
     return sp.check_output(cmd, text=True, **kwargs).strip()
 
 
 def artifact_sha256(path):
-    """Hash of the shipped artifact: native binary, or the JIT jar/dll set."""
-    jars = sorted((path.parent.parent / 'lib').glob('*.jar')) if path.parent.name == 'bin' else []
+    """Hash of the shipped artifact: native binary, JIT jar/dll set, or full Elixir release."""
+    root = path.parent.parent if path.parent.name == 'bin' else None
+    jars = sorted((root / 'lib').glob('*.jar')) if root else []
     if jars:
         digest = hashlib.sha256()
         for jar in jars:
@@ -62,13 +120,20 @@ def artifact_sha256(path):
         for artifact in [path, *dlls]:
             digest.update(artifact.name.encode() + b'\0' + hashlib.file_digest(artifact.open('rb'), 'sha256').digest())
         return digest.hexdigest()
+    if root is not None and (root / 'lib').is_dir() and any(p.is_file() for p in (root / 'lib').rglob('*')):
+        digest = hashlib.sha256()
+        for artifact in sorted(p for p in root.rglob('*') if p.is_file()):
+            name = artifact.relative_to(root).as_posix().encode() + b'\0'
+            with artifact.open('rb') as f:
+                digest.update(name + hashlib.file_digest(f, 'sha256').digest())
+        return digest.hexdigest()
     with path.open('rb') as executable:
         return hashlib.file_digest(executable, 'sha256').hexdigest()
 
 
 @contextmanager
 def container(image, args, server_args=()):
-    cid = text('podman', 'create', '--pull=never', *args, image, *server_args)
+    cid = text('podman', 'create', '--pull=never', '--log-driver', 'none', *args, image, *server_args)
     try:
         sp.run(['podman', 'start', cid], stdout=sp.DEVNULL, check=True)
         yield cid
@@ -110,10 +175,30 @@ def pinned(cpus, cmd):
     return ['taskset', '-c', cpus, *cmd] if cpus else cmd
 
 
+def cpu_count(mask):
+    total = 0
+    for part in str(mask).split(','):
+        if '-' in part:
+            lo, hi = part.split('-', 1)
+            total += int(hi) - int(lo) + 1
+        elif part.strip():
+            total += 1
+    return total
+
+
 @contextmanager
 def application(target, work, env, cpus):
     with (work / 'server.log').open('wb') as log:
-        proc = sp.Popen(pinned(cpus, [APPS[target]]), cwd=work, env=env,
+        # mix release `start` execs the VM in the foreground: tracked pid stays the server.
+        cmd = [APPS[target]] + (['start'] if target == 'elixir' else [])
+        if target == 'elixir':
+            # BEAM fixes its scheduler count at boot from online CPUs and
+            # ignores taskset affinity: without this, a 1-CPU cell still
+            # runs 16 schedulers. Match schedulers to the pinned mask.
+            env = {**env, 'RELEASE_DISTRIBUTION': 'none'}
+            if cpus:
+                env['ELIXIR_ERL_OPTIONS'] = f'+S {cpu_count(cpus)}:{cpu_count(cpus)}'
+        proc = sp.Popen(pinned(cpus, cmd), cwd=work, env=env,
                         stdout=log, stderr=sp.STDOUT, start_new_session=True)
         try:
             def healthy():
@@ -346,6 +431,7 @@ def main():
         parser.error('memory mode excludes the neighbouring account registration')
     args.output.parent.mkdir(parents=True, exist_ok=True)
     BUILD.mkdir(parents=True, exist_ok=True)
+    acquire_bench_lock()
     with args.output.open('x') as output:
         for trial in range(1, args.trials + 1):
             cells = [(app, db) for app in args.apps for db in args.databases]

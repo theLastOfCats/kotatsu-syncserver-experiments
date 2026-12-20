@@ -1,6 +1,6 @@
 # Kotatsu Syncserver Experiments
 
-Five experimental ports of the [Kotatsu Android reader’s sync server](https://github.com/theLastOfCats/kotatsu-syncserver): **Go, C# / ASP.NET Core, Kotlin / Ktor, Rust / Axum, and Crystal**. They implement the same HTTP routes for accounts, reading history, favourites and categories. Each port has its own storage schema and runs against SQLite or MySQL; database files are not interchangeable.
+Six experimental ports of the [Kotatsu Android reader’s sync server](https://github.com/theLastOfCats/kotatsu-syncserver): **Go, C# / ASP.NET Core, Kotlin / Ktor, Rust / Axum, Crystal, and Elixir**. They implement the same HTTP routes for accounts, reading history, favourites and categories. Each port has its own storage schema and runs against SQLite or MySQL; database files are not interchangeable.
 
 This project asks two questions: **How much faster or lighter can the sync server be without changing what the client sees?** And **how far can an AI coding agent get porting a real service across stacks?** The ports were built and optimized with AI assistance. We check the result against a running server: response snapshots, multi-device sync, account isolation, and password recovery through local SMTP. Compilation alone does not count as compatibility.
 
@@ -18,15 +18,16 @@ SQLite runs inside the application, so app RSS includes the database engine. The
 
 | Stack and build | History update, ops/s ↑ | Update p95, ms ↓ | History replay, ops/s ↑ | Favourites exchanges/s ↑ | App idle RSS, MiB ↓ | App peak RSS, MiB ↓ |
 |---|---:|---:|---:|---:|---:|---:|
-| Go · `net/http` | 152.6 | 39.0 | 152.5 | 140.2 | 16.6 | 27.6 |
-| C# · ASP.NET Core JIT | 115.7 | 8.8 | 118.4 | 109.6 | 80.9 | 118.8 |
-| C# · ASP.NET Core NativeAOT | 126.7 | **7.3** | 135.7 | 111.8 | 40.6 | 60.1 |
-| Kotlin · Ktor Netty JIT | 166.1 | 30.5 | 172.7 | 155.4 | 201.6 | 281.3 |
-| Kotlin · Ktor Netty Native Image | 169.2 | 30.2 | 169.2 | 161.4 | 67.4 | 119.4 |
-| Kotlin · Ktor CIO JIT | 166.8 | 30.6 | 173.6 | 157.6 | 208.6 | 267.7 |
-| Kotlin · Ktor CIO Native Image | 167.8 | 30.0 | 169.3 | 161.5 | 57.7 | 108.0 |
-| Rust · Axum | **182.2** | 22.3 | **180.2** | **164.8** | **9.0** | **12.3** |
-| Crystal · `HTTP::Server` | 163.8 | 25.2 | 163.5 | 69.4 | 10.2 | 15.7 |
+| Go · `net/http` | 150.8 | 40.0 | 153.2 | 136.1 | 18.7 | 29.5 |
+| C# · ASP.NET Core JIT | 121.1 | 87.1 | 121.7 | 105.7 | 80.9 | 121.2 |
+| C# · ASP.NET Core NativeAOT | 135.8 | **7.7** | 135.7 | 117.7 | 41.1 | 61.2 |
+| Kotlin · Ktor Netty JIT | 165.0 | 31.7 | 171.5 | 151.8 | 202.9 | 277.7 |
+| Kotlin · Ktor Netty Native Image | 167.0 | 30.0 | 166.6 | 157.4 | 76.4 | 128.2 |
+| Kotlin · Ktor CIO JIT | 165.0 | 30.3 | 172.2 | 157.0 | 206.5 | 267.5 |
+| Kotlin · Ktor CIO Native Image | 168.3 | 29.6 | 169.2 | 159.5 | 66.5 | 115.7 |
+| Rust · Axum | **181.1** | 22.4 | **179.4** | **163.4** | **10.2** | **13.5** |
+| Crystal · `HTTP::Server` | 173.6 | 23.7 | 171.5 | 68.5 | 10.5 | 16.8 |
+| Elixir · Plug/Bandit | 79.3 | 44.4 | 81.4 | 73.5 | 188.4 | 192.5 |
 
 ### MySQL 8.4.13
 
@@ -34,17 +35,18 @@ MySQL runs in a separate process. The original Ktor server is not a port and was
 
 | Stack and build | History update, ops/s ↑ | Update p95, ms ↓ | History replay, ops/s ↑ | Favourites exchanges/s ↑ | App idle RSS, MiB ↓ | App peak RSS, MiB ↓ | DB peak RSS, MiB ↓ |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Go · `net/http` | 121.6 | 40.6 | 118.3 | 108.3 | 15.1 | 24.2 | 473.1 |
-| C# · ASP.NET Core JIT | 211.7 | 24.9 | 224.0 | 164.9 | 102.2 | 143.9 | 477.1 |
-| C# · ASP.NET Core NativeAOT | 197.6 | 25.6 | 233.6 | 217.0 | 51.4 | 88.7 | 475.2 |
-| Kotlin · Ktor Netty JIT | 190.0 | 25.9 | 231.4 | 175.0 | 225.1 | 435.6 | 472.2 |
-| Kotlin · Ktor Netty Native Image | 220.9 | 26.2 | 234.1 | 182.7 | 72.0 | 124.1 | 470.4 |
-| Kotlin · Ktor CIO JIT | 194.1 | 30.1 | 229.6 | 185.7 | 203.1 | 277.4 | 470.4 |
-| Kotlin · Ktor CIO Native Image | 215.8 | 25.7 | 222.3 | 180.2 | 62.3 | 112.5 | 470.2 |
-| Rust · Axum | **231.3** | **21.6** | **235.6** | **229.5** | **8.5** | **12.6** | 484.6 |
-| Crystal · `HTTP::Server` | 168.0 | 35.1 | 177.0 | 63.5 | 14.6 | 21.7 | 476.6 |
+| Go · `net/http` | 121.5 | 44.6 | 122.5 | 106.3 | 18.0 | 25.9 | 473.2 |
+| C# · ASP.NET Core JIT | 213.5 | 28.0 | 227.9 | 170.6 | 101.8 | 141.1 | 475.1 |
+| C# · ASP.NET Core NativeAOT | **223.8** | **22.7** | 229.1 | 217.3 | 51.8 | 84.2 | 477.2 |
+| Kotlin · Ktor Netty JIT | 196.7 | 27.9 | 222.4 | 174.9 | 225.6 | 436.1 | 470.4 |
+| Kotlin · Ktor Netty Native Image | 220.2 | 25.3 | 226.3 | 159.7 | 81.5 | 133.3 | 470.4 |
+| Kotlin · Ktor CIO JIT | 197.5 | 25.7 | 220.9 | 176.6 | 171.6 | 280.0 | 470.4 |
+| Kotlin · Ktor CIO Native Image | 219.3 | 25.3 | 227.9 | 183.8 | 72.6 | 121.5 | 470.4 |
+| Rust · Axum | 213.0 | 25.8 | **229.2** | **222.5** | **9.2** | **13.2** | 484.8 |
+| Crystal · `HTTP::Server` | 178.6 | 30.4 | 165.3 | 64.6 | 14.8 | 23.5 | 476.5 |
+| Elixir · Plug/Bandit | 120.1 | 44.6 | 140.7 | 110.6 | 190.2 | 205.8 | 483.5 |
 
-[All 54 trials](bench/results/current-stacks-memory-four.jsonl) · [Dependency versions and reproduction](bench/README.md#current-port-comparison)
+[All 60 trials](bench/results/current-stacks-memory-four.jsonl) · [Dependency versions and reproduction](bench/README.md#current-port-comparison)
 
 ## Deployment size and startup
 
@@ -52,19 +54,20 @@ Linux x86-64 release outputs. Payload means the full as-built application, inclu
 
 | Stack and build | Entrypoint | App payload, MiB ↓ | New DB · 1 core, ms ↓ | Restart · 1 core, ms ↓ | New DB · 4 cores, ms ↓ | Restart · 4 cores, ms ↓ | Restart RSS · 1 core, MiB ↓ |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Go · `net/http` | 20.2 MiB | 20.2 | 79.0 | 3.9 | 79.8 | 3.9 | 14.6 |
-| C# · ASP.NET Core JIT | 31.4 KiB | 54.9 | 252.1 | 170.0 | 235.2 | 156.3 | 78.5 |
-| C# · ASP.NET Core NativeAOT | 21.7 MiB | 23.1 | 98.0 | 21.0 | 101.1 | 24.2 | 42.3 |
-| Kotlin · Ktor Netty JIT | 12.4 KiB | 53.3 | 1,333.9 | 1,288.9 | 609.8 | 555.1 | 267.0 |
-| Kotlin · Ktor Netty Native Image | 85.6 MiB | 85.6 | 70.1 | 28.5 | 74.3 | 28.6 | 67.2 |
-| Kotlin · Ktor CIO JIT | 11.0 KiB | 37.4 | 1,060.8 | 1,017.3 | 486.0 | 442.4 | 240.1 |
-| Kotlin · Ktor CIO Native Image | 77.6 MiB | 77.6 | **65.6** | 24.4 | **66.4** | 24.5 | 57.6 |
-| Rust · Axum | 13.6 MiB | 13.6 | 81.4 | **2.8** | 79.3 | **2.7** | **9.0** |
-| Crystal · `HTTP::Server` | 5.0 MiB | **5.0** | 75.5 | 3.9 | 79.9 | 3.9 | 10.1 |
+| Go · `net/http` | 20.2 MiB | 20.2 | 74.5 | 3.9 | 76.8 | **3.9** | 18.6 |
+| C# · ASP.NET Core JIT | 31.5 KiB | 54.9 | 244.4 | 163.6 | 238.9 | 163.0 | 78.6 |
+| C# · ASP.NET Core NativeAOT | 21.8 MiB | 23.2 | 99.6 | 20.1 | 101.9 | 24.3 | 42.6 |
+| Kotlin · Ktor Netty JIT | 12.4 KiB | 53.3 | 1,344.5 | 1,301.6 | 605.8 | 557.5 | 264.8 |
+| Kotlin · Ktor Netty Native Image | 85.6 MiB | 85.6 | **69.4** | 27.5 | 69.1 | 28.5 | 77.2 |
+| Kotlin · Ktor CIO JIT | 11.0 KiB | 37.4 | 1,055.3 | 1,003.1 | 487.4 | 442.0 | 237.2 |
+| Kotlin · Ktor CIO Native Image | 77.6 MiB | 77.6 | 69.8 | 24.6 | **67.6** | 24.6 | 66.6 |
+| Rust · Axum | 13.6 MiB | 13.6 | 84.0 | **2.8** | 79.8 | **3.9** | **10.2** |
+| Crystal · `HTTP::Server` | 5.0 MiB | **5.0** | 79.9 | 4.9 | 77.5 | 3.9 | 10.5 |
+| Elixir · Plug/Bandit | 5.4 KiB | 67.6 | 519.8 | 483.7 | 392.7 | 345.4 | 185.2 |
 
-The installed .NET 11 shared frameworks and hostfxr add **106.1 MiB** for C# JIT. The full GraalVM 25 installation used by Kotlin JIT adds **855.0 MiB**, including JDK tools; it is not a minimal JVM image. Neither is counted in app payload, and system libraries are excluded from all rows.
+The installed .NET 11 shared frameworks and hostfxr add **106.3 MiB** for C# JIT. The full GraalVM 25 installation used by Kotlin JIT adds **855.0 MiB**, including JDK tools; it is not a minimal JVM image. Neither is counted in app payload, and system libraries are excluded from all rows.
 
-On one core, an initialized SQLite database let Go, Axum and Crystal restart in about 3–4 ms. Creating the schema took much longer. Kotlin Native Image traded a larger payload for much faster startup than its JIT builds. Startup uses host page caches as-is and does not measure a cold machine boot or an external database.
+On one core, an initialized SQLite database let Go, Axum and Crystal restart in about 3–5 ms. Creating the schema took much longer. Kotlin Native Image traded a larger payload for much faster startup than its JIT builds. Startup uses host page caches as-is and does not measure a cold machine boot or an external database.
 
 [1-core trials](bench/results/platform-startup-1core.jsonl) · [4-core trials](bench/results/platform-startup-4core.jsonl) · [Methodology](bench/README.md#deployment-and-cpu-scaling)
 
@@ -78,36 +81,38 @@ The throughput columns and p99 are for history updates. Speedup is 4-core throug
 
 | Stack and build | 1 core, ops/s ↑ | 2 cores, ops/s ↑ | 4 cores, ops/s ↑ | 4-core speedup ↑ | 4-core efficiency ↑ | Update p99 1 → 4, ms ↓ | App CPU 1 → 4, ms/op ↓ |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Go · `net/http` | 85.5 | 96.9 | 100.2 | 1.17× | 29% | 138.1 → 69.7 | 8.83 → 10.12 |
-| C# · ASP.NET Core JIT | 66.1 | 65.4 | 67.0 | 1.01× | 25% | 476.3 → 944.4 | 13.74 → 13.76 |
-| C# · ASP.NET Core NativeAOT | 74.6 | 80.3 | 82.7 | 1.11× | 28% | 359.5 → 940.9 | 9.71 → 10.06 |
-| Kotlin · Ktor Netty JIT | 113.1 | 134.5 | 147.9 | 1.31× | 33% | 51.9 → 40.4 | 9.05 → 10.33 |
-| Kotlin · Ktor Netty Native Image | 120.3 | 128.8 | 130.3 | 1.08× | 27% | 49.8 → 51.4 | 5.20 → 5.59 |
-| Kotlin · Ktor CIO JIT | 104.0 | 128.1 | 147.0 | 1.41× | 35% | 81.1 → 40.7 | 9.20 → 10.62 |
-| Kotlin · Ktor CIO Native Image | 119.3 | 128.1 | 131.7 | 1.10× | 28% | 56.7 → 45.1 | 5.26 → 5.73 |
-| Rust · Axum | 156.3 | 159.5 | 165.8 | 1.06× | 27% | 32.6 → 29.1 | 2.62 → 3.15 |
-| Crystal · `HTTP::Server` | 117.2 | 119.2 | 118.4 | 1.01× | 25% | 39.0 → 38.4 | 5.12 → 5.35 |
+| Go · `net/http` | 85.0 | 96.3 | 99.4 | 1.17× | 29% | 137.6 → 77.2 | 8.84 → 10.12 |
+| C# · ASP.NET Core JIT | 64.2 | 66.6 | 67.7 | 1.05× | 26% | 417.5 → 848.0 | 13.80 → 13.82 |
+| C# · ASP.NET Core NativeAOT | 75.1 | 77.6 | 81.9 | 1.09× | 27% | 352.8 → 743.0 | 9.78 → 10.16 |
+| Kotlin · Ktor Netty JIT | 113.1 | 133.9 | 145.7 | 1.29× | 32% | 54.3 → 41.0 | 9.02 → 10.01 |
+| Kotlin · Ktor Netty Native Image | 117.5 | 124.0 | 130.0 | 1.11× | 28% | 49.9 → 51.0 | 5.37 → 5.72 |
+| Kotlin · Ktor CIO JIT | 103.2 | 128.7 | 145.3 | 1.41× | 35% | 86.5 → 40.0 | 9.12 → 10.35 |
+| Kotlin · Ktor CIO Native Image | 116.1 | 127.4 | 129.7 | 1.12× | 28% | 57.8 → 46.8 | 5.33 → 5.88 |
+| Rust · Axum | 153.5 | 156.6 | 160.5 | 1.05× | 26% | 30.4 → 29.0 | 2.70 → 3.23 |
+| Crystal · `HTTP::Server` | 136.9 | 139.1 | 135.8 | 0.99× | 25% | 34.2 → 38.6 | 3.75 → 4.20 |
+| Elixir · Plug/Bandit | 12.5 | 29.6 | 30.3 | 2.41× | 60% | 3419.7 → 1473.3 | 92.53 → 65.42 |
 
 ### MySQL 8.4.13
 
 | Stack and build | 1 core, ops/s ↑ | 2 cores, ops/s ↑ | 4 cores, ops/s ↑ | 4-core speedup ↑ | 4-core efficiency ↑ | Update p99 1 → 4, ms ↓ | App CPU 1 → 4, ms/op ↓ |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Go · `net/http` | 63.6 | 69.9 | 71.0 | 1.12× | 28% | 75.1 → 68.5 | 11.99 → 14.52 |
-| C# · ASP.NET Core JIT | 78.9 | 107.9 | 134.5 | 1.70× | 43% | 89.3 → 40.2 | 7.52 → 6.55 |
-| C# · ASP.NET Core NativeAOT | 136.9 | 133.3 | 184.6 | 1.35× | 34% | 71.5 → 35.2 | 2.39 → 2.76 |
-| Kotlin · Ktor Netty JIT | 113.4 | 154.2 | 189.3 | 1.67× | 42% | 55.4 → 31.7 | 10.38 → 11.72 |
-| Kotlin · Ktor Netty Native Image | 114.6 | 125.7 | 134.5 | 1.17× | 29% | 49.5 → 42.2 | 10.35 → 10.93 |
-| Kotlin · Ktor CIO JIT | 113.7 | 152.2 | 187.7 | 1.65× | 41% | 56.7 → 30.5 | 10.58 → 11.67 |
-| Kotlin · Ktor CIO Native Image | 112.9 | 127.4 | 133.8 | 1.19× | 30% | 51.6 → 40.3 | 10.43 → 10.98 |
-| Rust · Axum | 216.8 | 222.1 | 222.6 | 1.03× | 26% | 39.2 → 29.6 | 1.65 → 2.01 |
-| Crystal · `HTTP::Server` | 88.8 | 88.4 | 89.1 | 1.00× | 25% | 55.1 → 57.9 | 9.40 → 9.53 |
+| Go · `net/http` | 56.8 | 64.9 | 66.0 | 1.16× | 29% | 87.0 → 80.2 | 12.82 → 15.18 |
+| C# · ASP.NET Core JIT | 85.2 | 101.7 | 134.1 | 1.57× | 39% | 84.8 → 42.2 | 7.92 → 6.53 |
+| C# · ASP.NET Core NativeAOT | 113.8 | 138.8 | 179.4 | 1.58× | 39% | 70.3 → 36.0 | 2.45 → 2.84 |
+| Kotlin · Ktor Netty JIT | 113.0 | 144.9 | 157.3 | 1.39× | 35% | 55.0 → 42.8 | 10.48 → 11.33 |
+| Kotlin · Ktor Netty Native Image | 109.4 | 115.7 | 130.9 | 1.20× | 30% | 51.2 → 40.4 | 10.57 → 11.20 |
+| Kotlin · Ktor CIO JIT | 113.7 | 151.3 | 177.0 | 1.56× | 39% | 52.9 → 35.4 | 10.69 → 11.68 |
+| Kotlin · Ktor CIO Native Image | 110.4 | 123.7 | 133.2 | 1.21× | 30% | 52.3 → 40.8 | 10.53 → 11.14 |
+| Rust · Axum | 211.9 | 220.5 | 228.4 | 1.08× | 27% | 34.9 → 31.1 | 1.78 → 2.08 |
+| Crystal · `HTTP::Server` | 91.0 | 92.7 | 94.9 | 1.04× | 26% | 55.8 → 56.4 | 9.15 → 8.63 |
+| Elixir · Plug/Bandit | 54.9 | 60.7 | 65.5 | 1.19× | 30% | 98.0 → 72.7 | 21.22 → 37.34 |
 
-- **For one core, compare absolute throughput first.** Axum had the highest history-update throughput on both databases at every core count. On one core its sampled app RSS peaked at a median of 12.9 MiB on SQLite, including the engine. A small speedup from a fast baseline is not necessarily a drawback.
-- **Extra app cores helped the MySQL JIT builds most.** C# grew 1.70× and Kotlin JIT grew 1.65–1.67× from one to four cores. On SQLite no build gained more than 1.41× in this workload.
+- **For one core, compare absolute throughput first.** Axum had the highest history-update throughput on both databases at every core count. On one core its sampled app RSS peaked at a median of 14.2 MiB on SQLite, including the engine. A small speedup from a fast baseline is not necessarily a drawback.
+- **Extra app cores helped the MySQL JIT builds most.** C# JIT grew 1.57×, C# NativeAOT 1.58× and Kotlin CIO JIT 1.56× from one to four cores. On SQLite no build except Elixir gained more than 1.41× in this workload; Elixir's 2.41× comes from the lowest one-core baseline (12.5 ops/s, p99 3.4 s) and still ends last at four cores.
 - **Crystal used one HTTP scheduler thread.** The tested port leaves Crystal 1.22.3's [default execution context](https://github.com/crystal-lang/crystal/blob/1.22.3/src/fiber/execution_context.cr#L110-L141) at parallelism 1. Giving the process more CPUs did not give it more HTTP workers. The flat result describes this build, not a multi-worker Crystal server.
-- **Tail latency can move independently of throughput.** Go's SQLite p99 roughly halved with more cores. Both C# builds saw SQLite p99 rise to about 0.94 s at four cores with the larger fixture, despite similar or higher throughput. That does not contradict the small-fixture p95 above; it is a different workload and percentile.
+- **Tail latency can move independently of throughput.** Go's SQLite p99 roughly halved with more cores. Both C# builds saw SQLite p99 rise to about 0.85 s at four cores with the larger fixture, despite similar or higher throughput. That does not contradict the small-fixture p95 above; it is a different workload and percentile.
 
-[All 162 trials, including RSS time series and MySQL CPU](bench/results/platform-scaling.jsonl) · [Methodology](bench/README.md#deployment-and-cpu-scaling)
+[All 180 trials, including RSS time series and MySQL CPU](bench/results/platform-scaling.jsonl) · [Methodology](bench/README.md#deployment-and-cpu-scaling)
 
 ### Crystal: raising the HTTP worker limit
 
@@ -156,9 +161,9 @@ export DATABASE_DIALECT=sqlite DATABASE_PATH="$PWD/build/demo.sqlite"
 
 In another terminal, `curl http://127.0.0.1:8080/` should return `Alive`. See [build and runtime instructions](bench/README.md#build-and-run) for the other ports, Kotlin’s Netty/CIO builds, NativeAOT and MySQL. Use a disposable database and keep the JWT secret stable across restarts if sessions should survive.
 
-All five ports create Argon2id password hashes with the same cost profile. Use a fresh database for comparisons: the old C# PBKDF2 and Crystal bcrypt hashes are not accepted; existing accounts on those builds need a password reset. See [benchmark methodology](bench/README.md#common-argon2id-password-profile).
+All six ports create Argon2id password hashes with the same cost profile. Use a fresh database for comparisons: the old C# PBKDF2 and Crystal bcrypt hashes are not accepted; existing accounts on those builds need a password reset. See [benchmark methodology](bench/README.md#common-argon2id-password-profile).
 
-All five ports share the same [rate limits](bench/README.md#rate-limits). JWT sync uses only the shared API ceiling and never uses a password slot.
+All six ports share the same [rate limits](bench/README.md#rate-limits). JWT sync uses only the shared API ceiling and never uses a password slot.
 
 ## Tests and results
 

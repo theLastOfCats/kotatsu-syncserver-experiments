@@ -1,6 +1,6 @@
 # Kotatsu HTTP implementations on SQLite and MySQL
 
-`apps/go`, `apps/csharp`, `apps/kotlin`, `apps/axum` (Rust) and `apps/crystal` implement the Kotatsu HTTP interface independently. Each process uses **one** storage backend, selected at startup. The original server is an [external reference](../experiments/README.md#original-ktor-baseline), not part of this repository. Use a separate empty database for each application; the schemas are implementation details, not a migration or interchange format.
+`apps/go`, `apps/csharp`, `apps/kotlin`, `apps/axum` (Rust), `apps/crystal` and `apps/elixir` implement the Kotatsu HTTP interface independently. Each process uses **one** storage backend, selected at startup. The original server is an [external reference](../experiments/README.md#original-ktor-baseline), not part of this repository. Use a separate empty database for each application; the schemas are implementation details, not a migration or interchange format.
 
 ## Build and run
 
@@ -82,16 +82,16 @@ SQLite uses WAL with FULL synchronous commits; the runner checks MySQL `innodb_f
 
 ## Current port comparison
 
-The [four-client trials](results/current-stacks-memory-four.jsonl) behind the [README tables](../README.md#how-the-stacks-compare) use the refreshed port dependencies at `92ca90d9e9`. Go uses `modernc.org/sqlite` 1.63.0 and MySQL driver 1.10.2; C# uses Microsoft.Data.Sqlite 11.0.0 and MySqlConnector 3.0.0; Kotlin 2.4.21 / Ktor 3.6.1 uses SQLite JDBC 3.54.1.0 and MySQL Connector/J 26.10.0; Axum uses SQLx 0.9.1 with bundled SQLite 3.54.1. Crystal 1.22.3 uses its system SQLite 3.53.4 and the pinned shards.
+The [four-client trials](results/current-stacks-memory-four.jsonl) behind the [README tables](../README.md#how-the-stacks-compare) use the refreshed port dependencies recorded per row in `git_commit`; the Elixir port (Elixir 1.20.5 / OTP 29) uses Plug 1.20.6 with Bandit 1.16.0, Exqlite 0.44.0 for SQLite and MyXQL 0.9.0 for MySQL. Go uses `modernc.org/sqlite` 1.63.0 and MySQL driver 1.10.2; C# uses Microsoft.Data.Sqlite 11.0.0 and MySqlConnector 3.0.0; Kotlin 2.4.21 / Ktor 3.6.1 uses SQLite JDBC 3.54.1.0 and MySQL Connector/J 26.10.0; Axum uses SQLx 0.9.1 with bundled SQLite 3.54.1. Crystal 1.22.3 uses its system SQLite 3.53.4 and the pinned shards.
 
 Build Kotlin on JDK 21 and run both Kotlin JIT variants on the same Oracle GraalVM 25.0.5 used for Native Image. MySQL is 8.4.13; keep the same image digest and CPU placement for comparisons.
 
 ```sh
 export GRAALVM_HOME="$(mise where java@oracle-graalvm-25.0.5)"
 JAVA_HOME="$(mise where java@21)" ./bench/build.sh \
-  tools go csharp csharp-aot kotlin-aot kotlin-cio-aot axum crystal
+  tools go csharp csharp-aot kotlin-aot kotlin-cio-aot axum crystal elixir
 JAVA_HOME="$GRAALVM_HOME" RATE_LIMIT_API_PER_SECOND=1000 ./bench/matrix.py memory \
-  --apps go csharp csharp-aot kotlin kotlin-aot kotlin-cio kotlin-cio-aot axum crystal \
+  --apps go csharp csharp-aot kotlin kotlin-aot kotlin-cio kotlin-cio-aot axum crystal elixir \
   --clients 4 --library 50 --rounds 50 --warmup 10 --trials 3 \
   --app-cpus 0-3 --mysql-cpus 4-5 --client-cpus 6-7 \
   --output build/bench/current-stacks-memory-four.jsonl
@@ -137,7 +137,7 @@ At fixed four-core affinity, raising the worker limit from one to four left hist
 
 ## Measurement environment
 
-Linux x86-64, Ryzen 7 7800X3D, 30 GiB RAM, NVMe/Btrfs. The server process ran on CPUs 0–3, MySQL on 4–5, the HTTP load generator on 6–7 (distinct physical cores). MySQL 8.4.13 ran in rootless Podman via a loopback TCP port; SQLite ran in-process. The database cost is **additional** to the application cost for MySQL. The load generator includes client-side encoding/decoding and verification of the favourites GET in exchange latency.
+Linux x86-64, Ryzen 7 7800X3D, 30 GiB RAM, NVMe/Btrfs. The server process ran on CPUs 0–3, MySQL on 4–5, the HTTP load generator on 6–7 (distinct physical cores). During the refreshed runs the concurrently running Krov DevStack VM (`krov-devstack`) was suspended for the whole measurement window, and the host Krov server and Keycloak processes were pinned (all threads) to CPUs 8–15 — the SMT siblings of the measurement cores. Benchmark invocations serialize on a shared lock, and every scaling record carries an fsync canary plus a foreign-bench-process count taken before the cell. The desktop session was otherwise idle. MySQL 8.4.13 ran in rootless Podman via a loopback TCP port; SQLite ran in-process. The database cost is **additional** to the application cost for MySQL. The load generator includes client-side encoding/decoding and verification of the favourites GET in exchange latency.
 
 Go 1.27.4 (`modernc.org/sqlite`); .NET 11 Release, JIT, not NativeAOT (`Microsoft.Data.Sqlite`); Kotlin 2.2.20/Ktor 3.3.0 on JDK 21 (`sqlite-jdbc`). Go uses per-row SQL, .NET batches upserts, and Kotlin loads existing manga per account to decide which cards changed. Differences in round trips therefore matter, especially over MySQL. Account hashing is outside timed operations but can affect the reported RSS. A fixed short warmup is not a claim about long-running JIT steady state.
 

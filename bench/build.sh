@@ -25,6 +25,10 @@ for target do
         crystal)
             (cd "$root/apps/crystal" && mise exec crystal@1.22.3 -- shards install --production &&
                 mise exec crystal@1.22.3 -- crystal build src/server.cr --release -o "$out/crystal") ;;
+        elixir)
+            (cd "$root/apps/elixir" && mise exec elixir@1.20.5-otp-29 -- mix deps.get &&
+                MIX_ENV=prod mise exec elixir@1.20.5-otp-29 -- mix release --overwrite &&
+                rm -rf "$out/elixir" && cp -a _build/prod/rel/kotatsu "$out/elixir") ;;
         *) printf 'Unknown target: %s\n' "$target" >&2; exit 2 ;;
     esac
 done
