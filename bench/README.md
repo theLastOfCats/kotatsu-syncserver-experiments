@@ -11,7 +11,7 @@ Crystal links against the system `libargon2` for password hashing. On Debian/Ubu
 Axum uses `jsonwebtoken` 12 with AWS-LC for HS256, which requires a C toolchain and CMake to build. Versions before 10.3.0 are affected by [CVE-2026-25537](https://github.com/advisories/GHSA-h395-gr6q-cpjc).
 
 ```sh
-./bench/build.sh                     # or pass individual targets: tools go csharp kotlin axum crystal
+./bench/build.sh                     # or pass individual targets: tools go csharp kotlin axum crystal elixir
 export PORT=8080 BASE_URL=http://127.0.0.1:8080
 export JWT_SECRET="$(openssl rand -hex 32)"   # persist this value across restarts
 export DATABASE_DIALECT=sqlite DATABASE_PATH="$PWD/kotatsu.sqlite"
@@ -20,6 +20,7 @@ build/bench/go
 #          or: apps/kotlin/build/install/kotatsu-kotlin/bin/kotatsu-kotlin
 #          or: build/bench/axum
 #          or: build/bench/crystal
+#          or: build/bench/elixir/bin/kotatsu
 ```
 
 For MySQL, provision a separate MySQL 8.4/InnoDB database and a user allowed to create tables in it. Instead of the SQLite settings export `DATABASE_DIALECT=mysql`, `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_NAME`, `DATABASE_USER`, `DATABASE_PASSWORD`, then launch the same executable. Hook up real SMTP with `MAIL_PROVIDER=smtp` and `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM` plus any required `SMTP_USERNAME`, `SMTP_PASSWORD`; local development can use console mail. `BASE_URL` is the externally visible origin for recovery links. Keep local mail output private. `ALLOW_NEW_REGISTER=false` disables creating accounts by first login.
@@ -139,13 +140,13 @@ At fixed four-core affinity, raising the worker limit from one to four left hist
 
 Linux x86-64, Ryzen 7 7800X3D, 30 GiB RAM, NVMe/Btrfs. The server process ran on CPUs 0–3, MySQL on 4–5, the HTTP load generator on 6–7 (distinct physical cores). During the refreshed runs the concurrently running Krov DevStack VM (`krov-devstack`) was suspended for the whole measurement window, and the host Krov server and Keycloak processes were pinned (all threads) to CPUs 8–15 — the SMT siblings of the measurement cores. Benchmark invocations serialize on a shared lock, and every scaling record carries an fsync canary plus a foreign-bench-process count taken before the cell. The desktop session was otherwise idle. MySQL 8.4.13 ran in rootless Podman via a loopback TCP port; SQLite ran in-process. The database cost is **additional** to the application cost for MySQL. The load generator includes client-side encoding/decoding and verification of the favourites GET in exchange latency.
 
-Go 1.27.4 (`modernc.org/sqlite`); .NET 11 Release, JIT, not NativeAOT (`Microsoft.Data.Sqlite`); Kotlin 2.2.20/Ktor 3.3.0 on JDK 21 (`sqlite-jdbc`). Go uses per-row SQL, .NET batches upserts, and Kotlin loads existing manga per account to decide which cards changed. Differences in round trips therefore matter, especially over MySQL. Account hashing is outside timed operations but can affect the reported RSS. A fixed short warmup is not a claim about long-running JIT steady state.
+Go 1.27.4 (`modernc.org/sqlite`); .NET 11 Release, JIT, not NativeAOT (`Microsoft.Data.Sqlite`); Kotlin 2.4.21/Ktor 3.6.1 built on JDK 21 and run (JIT) on Oracle GraalVM 25.0.5 (`sqlite-jdbc`) in the refreshed comparison — the historical measurements below used Kotlin 2.2.20/Ktor 3.3.0. Elixir 1.20.5 on OTP 29 uses Plug/Bandit with Exqlite/MyXQL; the bench runners set `ELIXIR_ERL_OPTIONS="+S N:N"` so the BEAM scheduler count matches the CPU-mask size (1, 2 or 4). Go uses per-row SQL, .NET batches upserts, and Kotlin loads existing manga per account to decide which cards changed. Differences in round trips therefore matter, especially over MySQL. Account hashing is outside timed operations but can affect the reported RSS. A fixed short warmup is not a claim about long-running JIT steady state.
 
 Three implementation differences limit what the numbers establish:
 
 * **Memory:** In the historical measurements below, Go and Kotlin used Argon2id with 64 MiB per hash, while C# used PBKDF2-SHA256. The `load` profile's peak RSS includes account creation; the post-restart `memory` profile does not.
-* **SQLite contention:** Go and Kotlin serialize database work on one connection (10 s busy timeout); C# uses the driver's pooled connections (30 s busy timeout). These are different queueing policies under concurrent writes.
-* **MySQL transport and pools:** Go does not request TLS and allows up to 32 connections. Kotlin prefers TLS and allows 16; C# prefers TLS and uses MySqlConnector's default pool limit. Actual negotiated ciphers and pool occupancy were not recorded. These data cannot isolate the cost of a runtime, a driver or TLS.
+* **SQLite contention:** Go and Kotlin serialize database work on one connection (10 s busy timeout); C# uses the driver's pooled connections (30 s busy timeout); Elixir uses a pool of 10 WAL connections — reads run in parallel on the pool, writes serialize through `BEGIN IMMEDIATE` transactions. These are different queueing policies under concurrent writes.
+* **MySQL transport and pools:** Go does not request TLS and allows up to 32 connections. Kotlin prefers TLS and allows 16; C# prefers TLS and uses MySqlConnector's default pool limit; Elixir pools 10 MyXQL connections. Actual negotiated ciphers and pool occupancy were not recorded. These data cannot isolate the cost of a runtime, a driver or TLS.
 
 The two additional native releases use Rust 1.100.0 with Axum 0.8.9 and SQLx 0.8.6, and Crystal 1.22.3 with `HTTP::Server`, crystal-db 0.15.0, crystal-sqlite3 0.24.0 and crystal-mysql 0.18.0. Both serialize SQLite access on one connection. MySQL pool limits are 16 for Axum and 8 for Crystal. Crystal extends the pinned driver's handshake for `caching_sha2_password`: it requires TLS on TCP, permits the benchmark's self-signed certificate only on loopback, and verifies server identity for remote hosts. MySQL readiness probes use a separate admin account so the application's first connection exercises cold authentication. In those measurements Axum used Argon2id with its library defaults and Crystal used bcrypt; the restarted memory profile excludes both.
 
@@ -568,7 +569,7 @@ On SQLite, throughput stayed within 2%. On MySQL, upgraded Netty JIT improved ch
 
 ## Common Argon2id password profile
 
-New passwords in all five ports use the original server's Argon2id v19 profile: 65,536 KiB of working memory per hash (total, not per lane), three passes, four lanes, a random 16-byte salt and a 32-byte digest. This matches the memory-constrained recommendation in [RFC 9106 §7.4](https://www.rfc-editor.org/rfc/rfc9106.html#section-7.4). The standard PHC encoding aligns the hash parameters, not implementation, threading or scheduling costs. Reset tokens still use their existing token hash.
+New passwords in all six ports use the original server's Argon2id v19 profile: 65,536 KiB of working memory per hash (total, not per lane), three passes, four lanes, a random 16-byte salt and a 32-byte digest. This matches the memory-constrained recommendation in [RFC 9106 §7.4](https://www.rfc-editor.org/rfc/rfc9106.html#section-7.4). The standard PHC encoding aligns the hash parameters, not implementation, threading or scheduling costs. Reset tokens still use their existing token hash.
 
 Use fresh databases when comparing registrations or logins. Older C# PBKDF2 and Crystal bcrypt hashes require a password reset; Axum can still verify its existing Argon2id hashes at their stored costs. Historical results use the password schemes recorded for those snapshots. The post-restart sync profile continues to exclude password hashing regardless of scheme.
 
